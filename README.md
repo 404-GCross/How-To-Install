@@ -17,6 +17,146 @@ sudo dnf install librime-lua
 接下来安装雾凇拼音，右键fcitx，点击input configuration，在右边搜rime并添加至左边，下载雾凇拼音的压缩包https://mirror.nju.edu.cn/github-release/iDvel/rime-ice/LatestRelease/full.zip
 ，访问~/.local/share/fcitx5/rime文件夹，把里面的东西清空，然后解压压缩包，把压缩包的东西放进去，然后重启fcitx。
 
+## 安装chrome
+
+## 安装Howdy
+先手动安装 dlib
+```
+# 安装编译工具和依赖
+sudo dnf install cmake gcc-c++ python3-devel python3-pip  -y
+# 从源码编译安装dlib
+pip3 install --user --no-cache-dir --no-binary dlib dlib
+# 验证dlib是否安装成功
+ls -la ~/.local/lib/python3.14/site-packages/dlib/
+# 创建软链接
+sudo ln -sf ~/.local/lib/python3.14/site-packages/dlib/_dlib_pybind11*.so /usr/lib64/python3.14/site-packages/
+```
+接着安装face_recognition、numpy、opencv-python
+```
+# 使用 pip 安装 face_recognition
+pip3 install --user face_recognition
+# 安装numpy
+pip3 install --user numpy
+# 安装opencv
+pip3 install --user opencv-python
+# 创建numpy软链接
+sudo ln -sf ~/.local/lib/python3.14/site-packages/numpy /usr/lib64/python3.14/site-packages/
+```
+修改 Howdy 的依赖检查（强制安装）
+```
+# 下载 Howdy 的 RPM 包
+sudo dnf download howdy --destdir=/tmp
+
+# 强制安装（忽略依赖）
+cd /tmp
+sudo rpm -ivh --nodeps howdy-*.x86_64.rpm
+```
+创建软链接让 Howdy 能找到 dlib
+```
+# 确认 Python 版本
+python3 --version
+
+# 假设是 Python 3.14
+sudo ln -sf ~/.local/lib/python3.14/site-packages/dlib /usr/lib64/python3.14/site-packages/
+sudo ln -sf ~/.local/lib/python3.14/site-packages/face_recognition /usr/lib64/python3.14/site-packages/
+sudo ln -sf ~/.local/lib/python3.14/site-packages/face_recognition_models /usr/lib64/python3.14/site-packages/
+```
+
+
+接下来配置摄像头
+先列出所有摄像头
+```
+ls -la /dev/video*
+```
+查看每个设备支持的格式
+```
+v4l2-ctl -d /dev/video0 --list-formats-ext
+v4l2-ctl -d /dev/video1 --list-formats-ext
+v4l2-ctl -d /dev/video2 --list-formats-ext
+```
+如果输出中只有 GREY（8-bit Grayscale）或 Y8 → 这就是红外摄像头（Windows Hello 用的）。<br>
+
+也可以用 ffplay 直接预览画面来确认，黑白的那个就是红外：
+```
+ffplay /dev/video0   # 彩色画面
+ffplay /dev/video2   # 红外（灰度）画面
+```
+确认摄像头后修改文件
+```
+# 编辑配置文件
+sudo nano /etc/howdy/config.ini
+```
+找到 [video] 部分，设置你的红外摄像头（/dev/video2）：
+```
+[video]
+device_path = /dev/video2
+frame_width = 640
+frame_height = 400
+recording_plugin = opencv
+```
+下载howdy数据文件
+```
+# 创建目录
+sudo mkdir -p /usr/share/howdy/models
+
+# 下载模型文件
+cd /tmp
+sudo wget -O mmod_human_face_detector.dat.bz2 https://github.com/davisking/dlib-models/raw/master/mmod_human_face_detector.dat.bz2
+sudo wget -O shape_predictor_5_face_landmarks.dat.bz2 https://github.com/davisking/dlib-models/raw/master/shape_predictor_5_face_landmarks.dat.bz2
+
+# 解压
+sudo bunzip2 -f mmod_human_face_detector.dat.bz2
+sudo bunzip2 -f shape_predictor_5_face_landmarks.dat.bz2
+
+# 移动到 Howdy 模型目录
+sudo mv mmod_human_face_detector.dat /usr/share/howdy/models/
+sudo mv shape_predictor_5_face_landmarks.dat /usr/share/howdy/models/
+
+# 创建软链接（让 Howdy 能找到）
+sudo ln -sf /usr/share/howdy/models /usr/share/howdy/dlib-data
+
+# 补充一个缺失的模型
+sudo wget -O dlib_face_recognition_resnet_model_v1.dat https://github.com/ageitgey/face_recognition_models/raw/master/face_recognition_models/models/dlib_face_recognition_resnet_model_v1.dat
+
+# 移动到正确的位置
+sudo mv dlib_face_recognition_resnet_model_v1.dat /usr/share/howdy/models/
+
+#验证所有模型文件
+ls -la /usr/share/howdy/models/
+```
+
+
+录入人脸
+```
+sudo howdy add
+```
+录入后修改pam.d的文件
+```
+# 1. 备份原文件
+sudo cp /etc/pam.d/kde /etc/pam.d/kde.bak
+
+# 2. 编辑文件
+sudo nano /etc/pam.d/kde
+```
+在第一行添加
+```
+auth        sufficient      pam_howdy.so
+```
+同理可以修改pam.d目录下的sudo
+
+然后在pam.d下新建plasmalogin文件夹，粘贴以下内容
+```
+#%PAM-1.0
+auth        sufficient      pam_howdy.so
+auth        include         system-auth
+account     include         system-auth
+password    include         system-auth
+session     include         system-auth
+```
+以上修改完后重启，开机登录时按一下enter看看也没有扫脸
+
+
+
 ## 安装DisplayLink驱动
 接下来安装一下displaylink驱动，扩展坞需要。<br>
 驱动暂时不支持7.0以上的内核，先切到旧的6系内核，让grub默认选择旧内核启动
@@ -59,6 +199,14 @@ sudo systemctl status displaylink-driver.service
 # 如果服务没启动，手动启动
 sudo systemctl start displaylink-driver.service
 ```
+## 安装steam
+```
+sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm -y
+
+sudo dnf install steam -y
+```
+
+
 ## 安装Watt Toolkit
 访问https://github.com/BeyondDimension/SteamTools/releases
 ，下载后缀为tgz的文件，解压放到你想要的地方，然后双击steam++.sh启动watt toolkit，配置加速项加速<br>
@@ -70,8 +218,21 @@ chrome://settings/security
 打开chrome设置的安全界面，下滑找到Manage certificates，点击之后找到Authorities，点击，然后找到import，然后找到以下目录（根据实际情况变通/home/gcross/.local/share/Steam++/Plugins/Accelerator/），选择后缀文件名为cer的证书然后导入即可
 
 ## 安装asusctl
-这个用codex解决的，后面再写
-
+启用 COPR 仓库并更新
+```
+sudo dnf copr enable lukenukem/asus-linux
+sudo dnf update --refresh
+```
+安装核心工具包
+```
+sudo dnf install asusctl supergfxctl rog-control-center
+```
+启动并启用后台服务
+```
+sudo systemctl daemon-reload
+sudo systemctl enable --now asusd.service
+sudo systemctl enable supergfxd.service
+```
 ## 安装wine
 ```
 sudo dnf install wine
